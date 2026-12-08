@@ -1,0 +1,4 @@
+module CIdeviceBinary [extern_c] {
+    header "idevice.h"
+    export *
+}
