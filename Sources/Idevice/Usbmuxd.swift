@@ -1,5 +1,4 @@
 import CIdeviceBinary
-import Foundation
 
 /// Device discovery through usbmuxd.
 public enum Usbmuxd {

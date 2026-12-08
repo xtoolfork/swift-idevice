@@ -2,25 +2,22 @@
 
 import PackageDescription
 
-// Only the Windows slice is built locally today (see scripts/build.sh). Once the
-// macOS and Linux slices are published, this becomes the usual pair:
-//
-//     #if os(Windows) || os(macOS) || os(Linux)
-//     let ideviceBinary: Target = .binaryTarget(
-//         name: "CIdeviceBinary",
-//         path: "out/CIdeviceBinary.artifactbundle"
-//     )
-//     #else
-//     let ideviceBinary: Target = .binaryTarget(
-//         name: "CIdeviceBinary",
-//         url: "https://github.com/xtool-org/swift-idevice/releases/download/v0.1.68/CIdeviceBinary.artifactbundle.zip",
-//         checksum: "…"
-//     )
-//     #endif
+// The artifactbundle is assembled locally by scripts/build.sh; see the README.
+// Once every platform slice is published in a release, replace this with the
+// usual `.binaryTarget(name:url:checksum:)` pair, and keep the local path for
+// development.
 let ideviceBinary: Target = .binaryTarget(
     name: "CIdeviceBinary",
     path: "out/CIdeviceBinary.artifactbundle"
 )
+
+let swiftSettings: [SwiftSetting] = {
+    var settings: [SwiftSetting] = []
+    if Context.environment["XTL_CI"] == "1" {
+        settings.append(.treatAllWarnings(as: .error))
+    }
+    return settings
+}()
 
 let package = Package(
     name: "swift-idevice",
@@ -32,6 +29,7 @@ let package = Package(
         .target(
             name: "Idevice",
             dependencies: ["CIdeviceBinary"],
+            swiftSettings: swiftSettings,
             linkerSettings: [
                 // What the Rust staticlib needs on Linux.
                 .linkedLibrary("dl", .when(platforms: [.linux])),
@@ -53,6 +51,10 @@ let package = Package(
             ]
         ),
         ideviceBinary,
-        .executableTarget(name: "IdeviceSpike", dependencies: ["Idevice"]),
+        .executableTarget(
+            name: "IdeviceSpike",
+            dependencies: ["Idevice"],
+            swiftSettings: swiftSettings
+        ),
     ]
 )

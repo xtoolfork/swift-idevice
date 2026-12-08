@@ -1,5 +1,4 @@
 import CIdeviceBinary
-import Foundation
 
 /// A userspace tunnel to iOS 17+ services, created through CoreDeviceProxy.
 ///

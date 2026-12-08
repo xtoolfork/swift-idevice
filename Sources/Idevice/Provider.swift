@@ -1,5 +1,4 @@
 import CIdeviceBinary
-import Foundation
 
 /// A connection source for lockdown (and, through it, the tunnel).
 ///

@@ -84,6 +84,23 @@ unchanged, and the script fails loudly if upstream ever fixes it, so the
 workaround cannot rot silently. The right long-term fix is a cbindgen option
 (`prefix_with_name`) upstream.
 
+## Code style
+
+The package follows xtool's rules exactly, because it is meant to be vendored
+into xtool as a sibling of `swift-rcodesign`:
+
+- `.swiftlint.yml` is a copy of xtool's config (same SwiftLint pin, same
+  opt-in rules, `implicit_return` limited to closures, `line_length: 135`).
+  The two xtool-only custom rules (dependency-based `print`, subprocess output)
+  are dropped, since this package has no `swift-dependencies` graph and its
+  only `print` is in the spike executable.
+- `make lint` downloads the pinned SwiftLint and runs it. On Windows SwiftLint
+  is not distributed, so run it on macOS/Linux (or in CI); locally, `swift build`
+  plus `XTL_CI=1` (warnings as errors) is the closest equivalent.
+- Swift 6 language mode from `swift-tools-version: 6.2`, strict concurrency
+  included; `XTL_CI=1` promotes every warning, including concurrency ones, to an
+  error.
+
 ## Notes on linking
 
 The Rust staticlib is linked with a fixed set of system libraries; see

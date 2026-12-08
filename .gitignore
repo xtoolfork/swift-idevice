@@ -1,4 +1,6 @@
 .build/
+.swiftpm/
+.tmp/
 out/
 third_party/idevice/
 *.log
