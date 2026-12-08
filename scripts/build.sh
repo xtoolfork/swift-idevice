@@ -25,15 +25,22 @@ BUNDLE=out/CIdeviceBinary.artifactbundle
 cargo build --locked --release --manifest-path "$FFI_DIR/Cargo.toml" \
     --target "$TARGET" --no-default-features --features "$FEATURES"
 
+# Two names per build: the Rust target we compile for, and the triple SwiftPM
+# matches against (`supportedTriples`). They differ on Apple silicon and Windows.
 case "$TARGET" in
-    *-apple-darwin)   LIB=libidevice_ffi.a ;;
-    *-linux-gnu)      LIB=libidevice_ffi.a ;;
-    *-windows-msvc)   LIB=idevice_ffi.lib ;;
+    aarch64-apple-darwin)       LIB=libidevice_ffi.a ; TRIPLE=arm64-apple-macosx ;;
+    x86_64-apple-darwin)        LIB=libidevice_ffi.a ; TRIPLE=x86_64-apple-macosx ;;
+    *-unknown-linux-gnu)        LIB=libidevice_ffi.a ; TRIPLE=$TARGET ;;
+    x86_64-pc-windows-msvc)     LIB=idevice_ffi.lib ; TRIPLE=x86_64-unknown-windows-msvc ;;
+    aarch64-pc-windows-msvc)    LIB=idevice_ffi.lib ; TRIPLE=aarch64-unknown-windows-msvc ;;
     *) echo "unsupported target $TARGET" >&2; exit 1 ;;
 esac
 
-mkdir -p "$BUNDLE/include" "$BUNDLE/$TARGET"
-cp "third_party/idevice/target/$TARGET/release/$LIB" "$BUNDLE/$TARGET/$LIB"
+# A release bundle carries every slice; a local build carries just one, so start
+# clean rather than leaving a stale variant from a previous run behind.
+rm -rf "$BUNDLE"
+mkdir -p "$BUNDLE/include" "$BUNDLE/$TRIPLE"
+cp "third_party/idevice/target/$TARGET/release/$LIB" "$BUNDLE/$TRIPLE/$LIB"
 
 # cbindgen emits plain C enums. On Windows the WinSDK clang module has already
 # declared `Unknown` (winioctl.h, _MEDIA_TYPE) by the time our module is built,
@@ -58,8 +65,8 @@ cat > "$BUNDLE/info.json" <<JSON
             "type": "staticLibrary",
             "variants": [
                 {
-                    "path": "$TARGET/$LIB",
-                    "supportedTriples": ["$TARGET"],
+                    "path": "$TRIPLE/$LIB",
+                    "supportedTriples": ["$TRIPLE"],
                     "staticLibraryMetadata": {
                         "headerPaths": ["include"],
                         "moduleMapPath": "include/module.modulemap"
@@ -71,4 +78,4 @@ cat > "$BUNDLE/info.json" <<JSON
 }
 JSON
 
-echo "built $BUNDLE for $TARGET"
+echo "built $BUNDLE for $TARGET ($TRIPLE)"

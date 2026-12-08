@@ -2,10 +2,10 @@
 
 import PackageDescription
 
-// Only the Windows slice is built locally today (see Windows/build-idevice.sh).
-// Once the macOS/Linux slices are published, this becomes the usual pair:
+// Only the Windows slice is built locally today (see scripts/build.sh). Once the
+// macOS and Linux slices are published, this becomes the usual pair:
 //
-//     #if os(Windows)
+//     #if os(Windows) || os(macOS) || os(Linux)
 //     let ideviceBinary: Target = .binaryTarget(
 //         name: "CIdeviceBinary",
 //         path: "out/CIdeviceBinary.artifactbundle"
