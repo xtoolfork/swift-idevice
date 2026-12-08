@@ -1,0 +1,80 @@
+From 68d0b575f740316d16f766eaa303ccb55b16908d Mon Sep 17 00:00:00 2001
+From: xtool <dev@xtool.local>
+Date: Tue, 8 Dec 2026 08:14:41 -0800
+Subject: [PATCH 2/3] idevice: name artifactbundle variants by Swift triple
+
+---
+ Package.swift    |  6 +++---
+ scripts/build.sh | 23 +++++++++++++++--------
+ 2 files changed, 18 insertions(+), 11 deletions(-)
+
+diff --git a/Package.swift b/Package.swift
+index 6078cdc..d90b6ef 100644
+--- a/Package.swift
++++ b/Package.swift
+@@ -2,10 +2,10 @@
+ 
+ import PackageDescription
+ 
+-// Only the Windows slice is built locally today (see Windows/build-idevice.sh).
+-// Once the macOS/Linux slices are published, this becomes the usual pair:
++// Only the Windows slice is built locally today (see scripts/build.sh). Once the
++// macOS and Linux slices are published, this becomes the usual pair:
+ //
+-//     #if os(Windows)
++//     #if os(Windows) || os(macOS) || os(Linux)
+ //     let ideviceBinary: Target = .binaryTarget(
+ //         name: "CIdeviceBinary",
+ //         path: "out/CIdeviceBinary.artifactbundle"
+diff --git a/scripts/build.sh b/scripts/build.sh
+index 3227ffe..ff1538a 100644
+--- a/scripts/build.sh
++++ b/scripts/build.sh
+@@ -25,15 +25,22 @@ BUNDLE=out/CIdeviceBinary.artifactbundle
+ cargo build --locked --release --manifest-path "$FFI_DIR/Cargo.toml" \
+     --target "$TARGET" --no-default-features --features "$FEATURES"
+ 
++# Two names per build: the Rust target we compile for, and the triple SwiftPM
++# matches against (`supportedTriples`). They differ on Apple silicon and Windows.
+ case "$TARGET" in
+-    *-apple-darwin)   LIB=libidevice_ffi.a ;;
+-    *-linux-gnu)      LIB=libidevice_ffi.a ;;
+-    *-windows-msvc)   LIB=idevice_ffi.lib ;;
++    aarch64-apple-darwin)       LIB=libidevice_ffi.a ; TRIPLE=arm64-apple-macosx ;;
++    x86_64-apple-darwin)        LIB=libidevice_ffi.a ; TRIPLE=x86_64-apple-macosx ;;
++    *-unknown-linux-gnu)        LIB=libidevice_ffi.a ; TRIPLE=$TARGET ;;
++    x86_64-pc-windows-msvc)     LIB=idevice_ffi.lib ; TRIPLE=x86_64-unknown-windows-msvc ;;
++    aarch64-pc-windows-msvc)    LIB=idevice_ffi.lib ; TRIPLE=aarch64-unknown-windows-msvc ;;
+     *) echo "unsupported target $TARGET" >&2; exit 1 ;;
+ esac
+ 
+-mkdir -p "$BUNDLE/include" "$BUNDLE/$TARGET"
+-cp "third_party/idevice/target/$TARGET/release/$LIB" "$BUNDLE/$TARGET/$LIB"
++# A release bundle carries every slice; a local build carries just one, so start
++# clean rather than leaving a stale variant from a previous run behind.
++rm -rf "$BUNDLE"
++mkdir -p "$BUNDLE/include" "$BUNDLE/$TRIPLE"
++cp "third_party/idevice/target/$TARGET/release/$LIB" "$BUNDLE/$TRIPLE/$LIB"
+ 
+ # cbindgen emits plain C enums. On Windows the WinSDK clang module has already
+ # declared `Unknown` (winioctl.h, _MEDIA_TYPE) by the time our module is built,
+@@ -58,8 +65,8 @@ cat > "$BUNDLE/info.json" <<JSON
+             "type": "staticLibrary",
+             "variants": [
+                 {
+-                    "path": "$TARGET/$LIB",
+-                    "supportedTriples": ["$TARGET"],
++                    "path": "$TRIPLE/$LIB",
++                    "supportedTriples": ["$TRIPLE"],
+                     "staticLibraryMetadata": {
+                         "headerPaths": ["include"],
+                         "moduleMapPath": "include/module.modulemap"
+@@ -71,4 +78,4 @@ cat > "$BUNDLE/info.json" <<JSON
+ }
+ JSON
+ 
+-echo "built $BUNDLE for $TARGET"
++echo "built $BUNDLE for $TARGET ($TRIPLE)"
+-- 
+2.56.1.windows.1
+

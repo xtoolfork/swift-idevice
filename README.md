@@ -26,6 +26,13 @@ Spike. What exists today:
 Not here yet: DDI installation, `debugserver` connection, `lldb` integration.
 Those follow once the spike passes on all three hosts.
 
+## Docs
+
+- `AGENTS.md` — rules for working in this repo (what must not be touched).
+- `docs/handoff.md` — current state, proven/not proven, hard-won facts, risks.
+- `docs/xtool-integration.md` — the `xtool debug` plan, file by file.
+- `patches/` — generated patch series for moving the work without a remote.
+
 ## Layout
 
 ```

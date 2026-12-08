@@ -1,0 +1,255 @@
+From 4c46854d5df2860542a06c561c54e80f525fd647 Mon Sep 17 00:00:00 2001
+From: xtool <dev@xtool.local>
+Date: Tue, 8 Dec 2026 08:21:09 -0800
+Subject: [PATCH 3/3] package: lint with xtool's swiftlint rules
+
+---
+ .gitignore                     |  2 ++
+ .swiftlint.yml                 | 62 ++++++++++++++++++++++++++++++++++
+ Makefile                       | 28 +++++++++++++++
+ Package.swift                  | 34 ++++++++++---------
+ README.md                      | 17 ++++++++++
+ Sources/Idevice/Provider.swift |  1 -
+ Sources/Idevice/Tunnel.swift   |  1 -
+ Sources/Idevice/Usbmuxd.swift  |  1 -
+ 8 files changed, 127 insertions(+), 19 deletions(-)
+ create mode 100644 .swiftlint.yml
+ create mode 100644 Makefile
+
+diff --git a/.gitignore b/.gitignore
+index cb85860..c701967 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,4 +1,6 @@
+ .build/
++.swiftpm/
++.tmp/
+ out/
+ third_party/idevice/
+ *.log
+diff --git a/.swiftlint.yml b/.swiftlint.yml
+new file mode 100644
+index 0000000..bd8ee82
+--- /dev/null
++++ b/.swiftlint.yml
+@@ -0,0 +1,62 @@
++swiftlint_version: 0.65.1
++disabled_rules:
++  - trailing_comma
++  - nesting
++  - fallthrough
++  - shorthand_operator
++  - todo
++  - large_tuple
++  - identifier_name
++  - type_name
++  - unneeded_override
++  - optional_data_string_conversion
++  - for_where
++  - blanket_disable_command
++opt_in_rules:
++  - closure_end_indentation
++  - closure_spacing
++  - empty_count
++  - explicit_init
++  - fatal_error_message
++  - first_where
++  - implicit_return
++  - joined_default_parameter
++  - literal_expression_end_indentation
++  - overridden_super_call
++  - prohibited_super_call
++  - sorted_first_last
++  - unneeded_parentheses_in_closure_argument
++  - vertical_parameter_alignment_on_call
++  - yoda_condition
++  - nslocalizedstring_key
++  - unused_setter_value
++  - optional_enum_case_matching
++  - prefer_self_type_over_type_of_self
++  - contains_over_range_nil_comparison
++  - flatmap_over_map_reduce
++  - empty_collection_literal
++  - contains_over_first_not_nil
++  - contains_over_filter_count
++  - contains_over_filter_is_empty
++  - reduce_into
++analyzer_rules:
++  - unused_import
++custom_rules:
++  spaces_not_tabs:
++    name: "Spaces not Tabs"
++    regex: ^\t
++    message: "Use four spaces, not tabs"
++force_try: warning
++force_cast: warning
++function_body_length: 100
++line_length: 135
++file_length: 1000
++type_body_length: 500
++cyclomatic_complexity: 12
++function_parameter_count: 7
++implicit_return:
++  included:
++    - closure
++included:
++  - Package.swift
++  - Sources
+diff --git a/Makefile b/Makefile
+new file mode 100644
+index 0000000..c238468
+--- /dev/null
++++ b/Makefile
+@@ -0,0 +1,28 @@
++.PHONY: build spike lint
++
++# Same rules and pin as xtool's .swiftlint.yml, so a package that builds here
++# also passes `make lint` once vendored into xtool.
++SWIFTLINT_VERSION = $(shell head -1 .swiftlint.yml | cut -d' ' -f2)
++SWIFTLINT_BIN = .tmp/swiftlint/swiftlint-$(SWIFTLINT_VERSION)
++SWIFTLINT_ARCH = $(subst aarch64,arm64,$(subst x86_64,amd64,$(shell uname -m)))
++SWIFTLINT_OS = $(shell uname -s)
++SWIFTLINT_URL = https://github.com/realm/SwiftLint/releases/download/$(SWIFTLINT_VERSION)/$(if $(filter Darwin,$(SWIFTLINT_OS)),portable_swiftlint,swiftlint_linux_$(SWIFTLINT_ARCH)).zip
++SWIFTLINT_ORIG_BIN = $(if $(filter Darwin,$(SWIFTLINT_OS)),swiftlint,swiftlint-static)
++
++build:
++	scripts/build.sh
++
++spike: build
++	swift run IdeviceSpike
++
++lint: $(SWIFTLINT_BIN)
++	$(SWIFTLINT_BIN) $(SWIFTLINT_FLAGS)
++
++$(SWIFTLINT_BIN):
++	@rm -rf .tmp/swiftlint
++	@mkdir -p .tmp/swiftlint
++	curl -fSL $(SWIFTLINT_URL) -o .tmp/swiftlint/swiftlint.zip
++	unzip -q .tmp/swiftlint/swiftlint.zip $(SWIFTLINT_ORIG_BIN) -d .tmp/swiftlint
++	@rm -f .tmp/swiftlint/swiftlint.zip
++	@mv .tmp/swiftlint/$(SWIFTLINT_ORIG_BIN) $@
++	@ln -s swiftlint-$(SWIFTLINT_VERSION) .tmp/swiftlint/swiftlint
+diff --git a/Package.swift b/Package.swift
+index d90b6ef..6108ec9 100644
+--- a/Package.swift
++++ b/Package.swift
+@@ -2,26 +2,23 @@
+ 
+ import PackageDescription
+ 
+-// Only the Windows slice is built locally today (see scripts/build.sh). Once the
+-// macOS and Linux slices are published, this becomes the usual pair:
+-//
+-//     #if os(Windows) || os(macOS) || os(Linux)
+-//     let ideviceBinary: Target = .binaryTarget(
+-//         name: "CIdeviceBinary",
+-//         path: "out/CIdeviceBinary.artifactbundle"
+-//     )
+-//     #else
+-//     let ideviceBinary: Target = .binaryTarget(
+-//         name: "CIdeviceBinary",
+-//         url: "https://github.com/xtool-org/swift-idevice/releases/download/v0.1.68/CIdeviceBinary.artifactbundle.zip",
+-//         checksum: "…"
+-//     )
+-//     #endif
++// The artifactbundle is assembled locally by scripts/build.sh; see the README.
++// Once every platform slice is published in a release, replace this with the
++// usual `.binaryTarget(name:url:checksum:)` pair, and keep the local path for
++// development.
+ let ideviceBinary: Target = .binaryTarget(
+     name: "CIdeviceBinary",
+     path: "out/CIdeviceBinary.artifactbundle"
+ )
+ 
++let swiftSettings: [SwiftSetting] = {
++    var settings: [SwiftSetting] = []
++    if Context.environment["XTL_CI"] == "1" {
++        settings.append(.treatAllWarnings(as: .error))
++    }
++    return settings
++}()
++
+ let package = Package(
+     name: "swift-idevice",
+     platforms: [.macOS(.v13)],
+@@ -32,6 +29,7 @@ let package = Package(
+         .target(
+             name: "Idevice",
+             dependencies: ["CIdeviceBinary"],
++            swiftSettings: swiftSettings,
+             linkerSettings: [
+                 // What the Rust staticlib needs on Linux.
+                 .linkedLibrary("dl", .when(platforms: [.linux])),
+@@ -53,6 +51,10 @@ let package = Package(
+             ]
+         ),
+         ideviceBinary,
+-        .executableTarget(name: "IdeviceSpike", dependencies: ["Idevice"]),
++        .executableTarget(
++            name: "IdeviceSpike",
++            dependencies: ["Idevice"],
++            swiftSettings: swiftSettings
++        ),
+     ]
+ )
+diff --git a/README.md b/README.md
+index c760877..98d7e0c 100644
+--- a/README.md
++++ b/README.md
+@@ -84,6 +84,23 @@ unchanged, and the script fails loudly if upstream ever fixes it, so the
+ workaround cannot rot silently. The right long-term fix is a cbindgen option
+ (`prefix_with_name`) upstream.
+ 
++## Code style
++
++The package follows xtool's rules exactly, because it is meant to be vendored
++into xtool as a sibling of `swift-rcodesign`:
++
++- `.swiftlint.yml` is a copy of xtool's config (same SwiftLint pin, same
++  opt-in rules, `implicit_return` limited to closures, `line_length: 135`).
++  The two xtool-only custom rules (dependency-based `print`, subprocess output)
++  are dropped, since this package has no `swift-dependencies` graph and its
++  only `print` is in the spike executable.
++- `make lint` downloads the pinned SwiftLint and runs it. On Windows SwiftLint
++  is not distributed, so run it on macOS/Linux (or in CI); locally, `swift build`
++  plus `XTL_CI=1` (warnings as errors) is the closest equivalent.
++- Swift 6 language mode from `swift-tools-version: 6.2`, strict concurrency
++  included; `XTL_CI=1` promotes every warning, including concurrency ones, to an
++  error.
++
+ ## Notes on linking
+ 
+ The Rust staticlib is linked with a fixed set of system libraries; see
+diff --git a/Sources/Idevice/Provider.swift b/Sources/Idevice/Provider.swift
+index 05bc2f6..0c80fb9 100644
+--- a/Sources/Idevice/Provider.swift
++++ b/Sources/Idevice/Provider.swift
+@@ -1,5 +1,4 @@
+ import CIdeviceBinary
+-import Foundation
+ 
+ /// A connection source for lockdown (and, through it, the tunnel).
+ ///
+diff --git a/Sources/Idevice/Tunnel.swift b/Sources/Idevice/Tunnel.swift
+index f0df0b4..c7c202c 100644
+--- a/Sources/Idevice/Tunnel.swift
++++ b/Sources/Idevice/Tunnel.swift
+@@ -1,5 +1,4 @@
+ import CIdeviceBinary
+-import Foundation
+ 
+ /// A userspace tunnel to iOS 17+ services, created through CoreDeviceProxy.
+ ///
+diff --git a/Sources/Idevice/Usbmuxd.swift b/Sources/Idevice/Usbmuxd.swift
+index d119115..8b9561b 100644
+--- a/Sources/Idevice/Usbmuxd.swift
++++ b/Sources/Idevice/Usbmuxd.swift
+@@ -1,5 +1,4 @@
+ import CIdeviceBinary
+-import Foundation
+ 
+ /// Device discovery through usbmuxd.
+ public enum Usbmuxd {
+-- 
+2.56.1.windows.1
+
