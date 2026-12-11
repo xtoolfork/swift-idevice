@@ -1562,3 +1562,5 @@ pub unsafe extern "C" fn swift_idevice_run_xctest(
 
 #[cfg(test)]
 mod ax_probe;
+#[cfg(test)]
+mod tm_probe;
