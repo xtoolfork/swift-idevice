@@ -24,6 +24,9 @@ bridge. All of those are FFI calls already available in `swift-idevice`.
 
 ## Step 1 — capture the DDI at SDK build time
 
+> **Done differently (2026-12-08):** Xcode 27 has no `Contents/Resources/CoreDeviceDDIs`. See the S2
+> row in `handoff.md` and xtool's `Windows/PORTING.md`; what follows is the original plan.
+
 `Sources/XToolSupport/SDKBuilder.swift`
 
 - Bump `static let sdkEpoch = 6` (line 79) to `7`: the cached SDK layout changes,

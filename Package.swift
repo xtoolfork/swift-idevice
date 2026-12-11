@@ -2,7 +2,8 @@
 
 import PackageDescription
 
-// The artifactbundle is assembled locally by scripts/build.sh; see the README.
+// The artifactbundle is assembled locally by scripts/build.sh from the Rust
+// crate in src/ (as swift-rcodesign does); see the README.
 // Once every platform slice is published in a release, replace this with the
 // usual `.binaryTarget(name:url:checksum:)` pair, and keep the local path for
 // development.
@@ -47,7 +48,6 @@ let package = Package(
                 .linkedLibrary("dbghelp", .when(platforms: [.windows])),
                 .linkedLibrary("synchronization", .when(platforms: [.windows])),
                 .linkedLibrary("kernel32", .when(platforms: [.windows])),
-                .linkedLibrary("legacy_stdio_definitions", .when(platforms: [.windows])),
             ]
         ),
         ideviceBinary,

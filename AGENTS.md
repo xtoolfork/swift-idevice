@@ -14,50 +14,56 @@ non-Apple hosts (`xtool debug`).
 
 ## Non-negotiables
 
-- **Do not modify anything under `third_party/idevice`.** It is a pristine
-  checkout of tag `v0.1.68`. No local Rust patches, ever; if upstream needs a
-  fix, that is a separate upstream PR.
-- **No Rust code in this repository.** Everything iOS-specific lives upstream
-  and is reached through `third_party/idevice/ffi/idevice.h`.
+- **Shaped like swift-rcodesign** (xtool's author's Rust-in-Swift package): a
+  small Rust crate in `src/` over the upstream `idevice` crate exposes a narrow,
+  task-shaped C API (`include/swift_idevice.h`); `Sources/Idevice` is the Swift
+  API over it. Add a C function when xtool needs a capability; don't mirror
+  upstream's whole FFI.
+- **`idevice` is a crates.io dependency pinned exactly** (`=0.1.68` in
+  Cargo.toml). Never patch it; upstream fixes are upstream PRs.
+  `third_party/idevice` (from `scripts/bootstrap.sh`) is only a local reference
+  for reading its sources and tools; the build doesn't use it.
 - **No code copied from AGPL projects.** `StikDebug` is a useful behavioural
   reference only; xtool and this package are MIT.
 - **Keep the whole platform matrix building**: macOS arm64/x86_64, Linux
-  x86_64/aarch64, Windows x86_64. Windows-specific changes must be additive
-  (`#if os(Windows)`), never a replacement for the Apple/Linux path.
+  x86_64/aarch64, Windows x86_64. Windows-specific changes must be additive,
+  never a replacement for the Apple/Linux path.
 - **Names are part of the API.** The typed module is `Idevice`, the raw C module
   is `CIdeviceBinary` (target/product `CIdeviceBinary`, bundle
   `CIdeviceBinary.artifactbundle`). Do not introduce `IDevice`/`CDevice`: they
   collide with upstream's Apple-only xcframework module names.
+- **Windows ships `swift_idevice.dll`** (README, "Windows ships a DLL"): two Rust
+  staticlibs can't share an executable.
 
 ## Layout
 
 ```
-include/                          checked-in, patched ABI header + modulemap
-out/CIdeviceBinary.artifactbundle/  built slice (git-ignored)
-Sources/Idevice/                  typed Swift API
-Sources/IdeviceSpike/             executable smoke test
-scripts/build.sh                  build + assemble the bundle for one target
-scripts/bootstrap.sh              clone the pinned idevice tag
+Cargo.toml, src/lib.rs            the Rust crate (C API over idevice)
+rust-toolchain.toml               1.95.0, same as swift-rcodesign
+include/                          swift_idevice.h + modulemap (hand-written)
+out/CIdeviceBinary.artifactbundle/  built slices (git-ignored)
+Sources/Idevice/                  Swift API
+Sources/IdeviceSpike/             command-line smoke test of the whole flow
+scripts/build.sh, update-info.sh  build + assemble the bundle
 Windows/build-idevice.sh          git-bash entry point, same build
-third_party/idevice/              pinned upstream checkout (git-ignored)
-patches/                          generated `git format-patch` series
+third_party/idevice/              reference checkout of the pinned tag (git-ignored)
 docs/                             handoff notes; read docs/handoff.md first
 ```
 
 ## Build and test
 
 ```sh
-scripts/bootstrap.sh        # once: clone idevice at v0.1.68
 make build                  # or scripts/build.sh
 swift build
-make spike                  # runs IdeviceSpike against a connected device
-make lint                   # SwiftLint, macOS/Linux only
+make spike                  # IdeviceSpike list
+make lint                   # SwiftLint (macOS/Linux only) + cargo fmt/clippy
 ```
 
 Windows: run the scripts from Git Bash (`C:\Program Files\Git\bin\bash.exe`),
 not PowerShell, and make sure the MSVC environment is on `PATH` (xtool's
 `Windows/env.sh` sets it up). SwiftLint is not distributed for Windows; use
-`XTL_CI=1 swift build` (warnings as errors) as the local gate.
+`XTL_CI=1 swift build` (warnings as errors) plus `cargo fmt --check` and
+`cargo clippy --locked --all-targets -- -D warnings` as the local gate.
 
 ## Style
 
@@ -71,5 +77,6 @@ catalogue`).
 
 Read `docs/xtool-integration.md`. The xtool checkout on this machine is on
 branch `windows-2.x` and has uncommitted work in `SDKBuilder.swift`,
-`DDIMounter.swift` and others; do not reset or reformat those files. Nothing in
-`xtool` has been changed for this feature yet.
+`DDIMounter.swift` and others; do not reset or reformat those files. For this
+feature steps S2 (DDI capture in `SDKBuilder`/`DarwinSDK`) and S3a (opt-in
+dependency, `XTL_IDEVICE=1`, code in `Sources/XKit/Debug`) are done in `xtool`.

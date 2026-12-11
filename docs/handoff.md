@@ -8,12 +8,41 @@ code, then `docs/xtool-integration.md` for the xtool side.
 | | |
 |---|---|
 | Goal | iOS 17+ on-device debugging (DDI mount → tunnel/RSD → debugserver → lldb) for `xtool` on macOS, Linux and Windows |
-| Current milestone | Spike: prove the Rust `idevice` FFI is usable from Swift on all three hosts |
+| Current milestone | Whole debug flow in `Session` (tunnel → DDI → launch → debugserver bridge); needs a device run |
 | Spike host | Windows 11, Swift 6.4.3 (`x86_64-unknown-windows-msvc`), rustc 1.100.0 (`x86_64-pc-windows-msvc`) |
 | Repo | local git repo, 4 commits (this doc is the last), no remote yet |
-| Verified | `swift build`, `XTL_CI=1 swift build`, `IdeviceSpike` links and runs (usbmuxd reachable) |
+| Verified | `cargo clippy -D warnings`, `cargo fmt`, `XTL_CI=1 swift build`, `IdeviceSpike list` runs (usbmuxd reachable); xtool links it (`XTL_IDEVICE=1`) |
 | Not verified | anything that needs a physical iOS 17+ device, and the macOS/Linux slices |
-| xtool | untouched; checkout is on `windows-2.x` with unrelated uncommitted work |
+| xtool | `windows-2.x`, uncommitted: Windows port + S2 (DDI in SDK) + S3a (opt-in link, `XTL_IDEVICE=1`) |
+
+## Redesign 2026-12-08: shaped like swift-rcodesign
+
+Read this first; the sections below describe the earlier design and are kept for
+the facts they record.
+
+The package no longer wraps upstream's `idevice-ffi` (665 functions, its own
+libplist C API). Like the author's `swift-rcodesign`, it has its own Rust crate
+(`src/lib.rs`) over the `idevice` crate from crates.io (`=0.1.68`), with a C API
+of ten functions shaped for xtool (`include/swift_idevice.h`):
+list devices, USB remote pairing, open a session over USB or Wi-Fi (PIN
+callback), session info, mount the personalized DDI from a directory (picks the
+build identity by the device's BoardId/ChipID, skips if mounted, TSS ticket),
+launch (optionally suspended) through DVT process control, and a 127.0.0.1
+bridge to `com.apple.internal.dt.remote.debugproxy` for lldb. Swift API:
+`Device`, `Session`, `RemotePairing` in `Sources/Idevice/Idevice.swift`.
+
+What changed as a result:
+
+- No libplist header clash in xtool (the crate doesn't export `plist_*`), so the
+  code lives in XKit again, no separate target.
+- No header patching (`Unknown` enumerator) and no features list to sync: the
+  crate's Cargo.toml has them.
+- Windows still ships a DLL (`swift_idevice.dll`, cdylib, exports only
+  `swift_idevice_*`): two Rust staticlibs in one executable duplicate std
+  symbols even when built with the same toolchain (`EMPTY_PANIC`). Linux/macOS
+  will need `.so`/`.dylib` the same way once xtool links it there.
+- Staticlib 12 MB with fat LTO (was 121 MB); DLL 4 MB.
+- Not run against a device yet: every `Session` call is unverified on hardware.
 
 ## Architecture decision
 
@@ -84,8 +113,46 @@ spike prints the RSD protocol version and every RSD service, then looks for
 7. **After regenerating the bundle, delete `.build`.** SwiftPM caches the
    extracted artifact; a stale bundle looks like "module not found" even though
    `info.json` is correct.
-8. Sizes today: staticlib 121 MB, spike executable 4.7 MB. A release bundle with
+8. **On Windows the bundle is a DLL** (`idevice_ffi.dll` + import lib), built by
+   `scripts/build.sh` from the staticlib with a `.def` of the `idevice.h`
+   functions minus `plist_*`. Linked statically into xtool it failed twice:
+   `plist_array_append_item was replaced` (the crate's Rust libplist API vs
+   libimobiledevice's libplist) and `duplicate symbol: rust_eh_personality`
+   (two Rust std copies, the other from swift-rcodesign). Ship the DLL next to
+   the executable. Linux needs the same treatment (`.so` + version script).
+   Also: `idevice.h` embeds libplist's header, so a Swift module must not
+   import both `Idevice` and libimobiledevice (xtool: separate `XKitCoreDevice`).
+9. Sizes before the DLL: staticlib 121 MB, spike executable 4.7 MB. A release bundle with
    four/five slices will be large; expect to zip and checksum it.
+
+## Over Wi-Fi (tested 2026-12-08, iPhone on iOS 27.2.1, Windows host)
+
+Added: `Provider(address:pairingFile:)` (lockdown over TCP, cargo feature `tcp`),
+`RemotePairingFile`, `RemotePairing.pair(over:hostname:file:)`,
+`Tunnel(address:port:hostname:pairingFile:)` (`tunnel_create_rppairing`),
+`Logging.enable(_:)`, and the spike's `--address/--pairing/--rp-pairing/--verbose`.
+
+What the device does:
+
+| Step | Result |
+|---|---|
+| lockdown on `:62078` with the Windows AMDS record (`%ProgramData%\Apple\Lockdown\<udid>.plist`) | **works**: StartSession + TLS, `GetValue` (ProductVersion 27.2.1, UDID) |
+| `StartService com.apple.internal.devicecompute.CoreDeviceProxy` over that | port handed out, TLS ok, then the device closes right after the CDTunnel request |
+| `StartService com.apple.dt.remotepairingdeviced.lockdown` | same: closed right after `attemptPairVerify` |
+| `_remotepairing._tcp` | advertised (Bonjour, port 49152, `ver=26`); **not tried**: with no remote pairing yet it runs pair-setup, which shows a PIN on the phone, and nobody was there |
+
+So on this iOS the CoreDevice lockdown services are USB-only. Over the network the
+tunnel needs a remote pairing made either over USB once (`RemotePairing.pair` over
+a USB `Provider`, promptless) or over the network with the PIN. After that,
+`Tunnel(address:…)` should need neither cable nor PIN. Next run: USB once, or the
+spike with `--rp-pairing` pointing at a missing file while someone reads the PIN
+(a PIN callback is not wired yet: pass one into `tunnel_create_rppairing`).
+
+AMDS/usbmuxd don't list the phone over Wi-Fi because it uses a private Wi-Fi
+address (`22:10:fa:…`) while the pairing record has the hardware one
+(`WiFiMACAddress a0:fb:…`); turning "Private Wi-Fi Address" off for that network
+should fix it. That only matters for libimobiledevice/usbmuxd users (xtool's
+install/launch); this package connects by IP.
 
 ## Risks / open questions
 
@@ -113,8 +180,10 @@ spike prints the RSD protocol version and every RSD service, then looks for
 |---|---|---|
 | S0 | Run the spike on a real iOS 17+ device | RSD version printed, service list non-empty, `com.apple.dt.debugproxy` present |
 | S1 | Build the other slices on their hosts, add a CI matrix and a release with a checksummed zip | `swift build` works from a plain `.package(url:)` on all three hosts |
-| S2 | xtool: capture `CoreDeviceDDIs` during SDK build | `DarwinSDK` exposes the DDI directory, `sdkEpoch` bumped, slim mode keeps it |
-| S3 | xtool: tunnel + RSD + install DDI + launch suspended + loopback | `xtool debug` attaches to a process on 17+ from Windows |
+| S2 | xtool: put the iOS DDI in the SDK | **Code done 2026-12-08** (xtool `windows-2.x`, uncommitted). Xcode 27 has no `Contents/Resources/CoreDeviceDDIs`: the DDI is `iOS_DDI.dmg` inside `Contents/Resources/Packages/XcodeSystemResources.pkg`; xtool unpacks it (unxip + UDIF + HFS+, no hdiutil) to `<sdk>/DeveloperDiskImages/iOS/Restore/{BuildManifest.plist, *.dmg, Firmware/*.trustcache}` — `DarwinSDK.iOSDeveloperDiskImageDirectory`. See xtool `Windows/PORTING.md` |
+| S3a | xtool: link swift-idevice | **Done 2026-12-08**: opt-in `XTL_IDEVICE=1`, code in XKit (`Sources/XKit/Debug`), see xtool `Windows/PORTING.md` |
+| S3 | xtool: tunnel + RSD + install DDI + launch suspended + loopback | **Code done 2026-12-08**: `xtool launch [--debug]` over USB with `XTL_IDEVICE=1`; not run on a device |
+| S3-old | (original row) xtool: tunnel + RSD + install DDI + launch suspended + loopback | `xtool debug` attaches to a process on 17+ from Windows |
 | S4 | lldb integration (`--dap` decision) and docs | debugging works end to end from the CLI |
 | S5 | Upstream PRs (cbindgen prefix, Windows notes) | merged; PR text written by the maintainer, AI assistance declared |
 

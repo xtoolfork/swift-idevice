@@ -5,7 +5,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The `windows-targets` import libraries that the archive refers to through
-# /DEFAULTLIB resolve from the MSVC environment, so no merge step is needed here
-# (unlike swift-rcodesign, which links them in).
-TARGET=x86_64-pc-windows-msvc exec scripts/build.sh
+# Produces swift_idevice.dll + import library (see the README for why a DLL).
+RUST_TARGETS=x86_64-pc-windows-msvc exec scripts/build.sh

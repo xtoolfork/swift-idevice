@@ -1,0 +1,42 @@
+[package]
+name = "swift-idevice"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[lib]
+name = "swift_idevice"
+# including rlib makes the archives much larger. cdylib: on Windows the
+# package ships the DLL, because a second Rust staticlib in one executable
+# (xtool also links swift-rcodesign) duplicates Rust's std symbols.
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+# Pinned exactly: idevice breaks its API on point releases.
+idevice = { version = "=0.1.68", default-features = false, features = [
+    "rustcrypto",
+    "usbmuxd",
+    "tcp",
+    "tunnel_tcp_stack",
+    "core_device_proxy",
+    "remote_pairing",
+    "rsd",
+    "tss",
+    "mobile_image_mounter",
+    "debug_proxy",
+    "dvt",
+    "xctest",
+    "display_stream",
+    "heartbeat",
+] }
+futures-util = "0.3"
+ns-keyed-archive = "=0.1.5"
+plist = "1.7"
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1.44", features = ["rt-multi-thread", "net", "io-util", "sync", "fs", "time"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

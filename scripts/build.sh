@@ -1,81 +1,72 @@
-#!/usr/bin/env bash
-# Builds the Rust `idevice` FFI into out/CIdeviceBinary.artifactbundle for the
-# host platform and (re)generates the Swift-facing headers.
+#!/bin/bash
+# Builds the Rust crate (src/, over the `idevice` crate) into
+# out/CIdeviceBinary.artifactbundle, the way swift-rcodesign does.
 #
-# Usage:
-#   scripts/build.sh                 # host platform, release
-#   TARGET=aarch64-apple-darwin scripts/build.sh
-#
-# The Rust sources live in third_party/idevice, pinned to an exact upstream tag
-# (see third_party/README.md). Nothing in this repository patches the Rust code;
-# the only post-processing is the small header fix documented below.
+#   scripts/build.sh                    # every slice this host can build
+#   RUST_TARGETS=<target> scripts/build.sh
+#   scripts/build.sh --list-targets
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-: "${TARGET:=$(rustc -vV | sed -n 's/^host: //p')}"
-
-VERSION=0.1.68
-# Keep in sync with the `--features` line in Windows/build-idevice.sh and with
-# the README. `tunnel_tcp_stack` is what exposes `tunnel_create_usb`.
-FEATURES=usbmuxd,tunnel_tcp_stack,debug_proxy,mobile_image_mounter,cryptexd,dvt,device_info,application_listing,installation_proxy,rustcrypto
-
-FFI_DIR=third_party/idevice/ffi
-BUNDLE=out/CIdeviceBinary.artifactbundle
-
-cargo build --locked --release --manifest-path "$FFI_DIR/Cargo.toml" \
-    --target "$TARGET" --no-default-features --features "$FEATURES"
-
-# Two names per build: the Rust target we compile for, and the triple SwiftPM
-# matches against (`supportedTriples`). They differ on Apple silicon and Windows.
-case "$TARGET" in
-    aarch64-apple-darwin)       LIB=libidevice_ffi.a ; TRIPLE=arm64-apple-macosx ;;
-    x86_64-apple-darwin)        LIB=libidevice_ffi.a ; TRIPLE=x86_64-apple-macosx ;;
-    *-unknown-linux-gnu)        LIB=libidevice_ffi.a ; TRIPLE=$TARGET ;;
-    x86_64-pc-windows-msvc)     LIB=idevice_ffi.lib ; TRIPLE=x86_64-unknown-windows-msvc ;;
-    aarch64-pc-windows-msvc)    LIB=idevice_ffi.lib ; TRIPLE=aarch64-unknown-windows-msvc ;;
-    *) echo "unsupported target $TARGET" >&2; exit 1 ;;
+case "$(uname -s)" in
+    Darwin)
+        export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+        default_targets="aarch64-apple-darwin x86_64-apple-darwin"
+        ;;
+    Linux) default_targets="$(rustc -vV | sed -n 's/^host: //p')" ;;
+    MINGW* | MSYS* | CYGWIN*) default_targets="x86_64-pc-windows-msvc" ;;
+    *) echo "Unsupported host platform: $(uname -s)" >&2; exit 1 ;;
 esac
 
-# A release bundle carries every slice; a local build carries just one, so start
-# clean rather than leaving a stale variant from a previous run behind.
-rm -rf "$BUNDLE"
-mkdir -p "$BUNDLE/include" "$BUNDLE/$TRIPLE"
-cp "third_party/idevice/target/$TARGET/release/$LIB" "$BUNDLE/$TRIPLE/$LIB"
-
-# cbindgen emits plain C enums. On Windows the WinSDK clang module has already
-# declared `Unknown` (winioctl.h, _MEDIA_TYPE) by the time our module is built,
-# and C enumerators share one namespace, so the compiler rejects the duplicate.
-# Rename the single colliding constant; the numeric value and ABI are unchanged.
-cp "$FFI_DIR/idevice.h" include/idevice.h
-if ! grep -q '^  Unknown = 255,$' include/idevice.h; then
-    echo "idevice.h no longer contains the expected 'Unknown = 255' enumerator;" >&2
-    echo "check whether upstream fixed the Windows name clash, then update this script." >&2
-    exit 1
+if [[ "${1:-}" == --list-targets ]]; then
+    printf '%s\n' ${RUST_TARGETS:-$default_targets}
+    exit 0
 fi
-sed -i.bak 's/^  Unknown = 255,$/  IdeviceNetworkEventTypeUnknown = 255,/' include/idevice.h
-rm -f include/idevice.h.bak
-cp include/idevice.h include/module.modulemap "$BUNDLE/include/"
 
-cat > "$BUNDLE/info.json" <<JSON
-{
-    "schemaVersion": "1.0",
-    "artifacts": {
-        "CIdeviceBinary": {
-            "version": "$VERSION",
-            "type": "staticLibrary",
-            "variants": [
-                {
-                    "path": "$TRIPLE/$LIB",
-                    "supportedTriples": ["$TRIPLE"],
-                    "staticLibraryMetadata": {
-                        "headerPaths": ["include"],
-                        "moduleMapPath": "include/module.modulemap"
-                    }
-                }
-            ]
-        }
-    }
-}
-JSON
+profile="${CARGO_PROFILE:-release}"
+output_profile="$profile"
+if [[ "$profile" == dev ]]; then output_profile=debug; fi
+bundle="out/CIdeviceBinary.artifactbundle"
+rm -rf "$bundle"
 
-echo "built $BUNDLE for $TARGET ($TRIPLE)"
+for rust_target in ${RUST_TARGETS:-$default_targets}; do
+    # Rust target → the triple SwiftPM matches (`supportedTriples`) and the
+    # archive name; they differ on Apple silicon and Windows.
+    case "$rust_target" in
+        aarch64-apple-darwin) swift_triple=arm64-apple-macosx; lib=libswift_idevice.a ;;
+        x86_64-apple-darwin) swift_triple=x86_64-apple-macosx; lib=libswift_idevice.a ;;
+        aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu) swift_triple="$rust_target"; lib=libswift_idevice.a ;;
+        x86_64-pc-windows-msvc) swift_triple=x86_64-unknown-windows-msvc; lib=swift_idevice.lib ;;
+        *) echo "Unsupported target: $rust_target" >&2; exit 1 ;;
+    esac
+
+    # staticlib includes the Rust standard library and transitive Rust
+    # dependencies. Platform system libraries are declared by Package.swift.
+    cargo build --locked --profile "$profile" --target "$rust_target"
+    mkdir -p "$bundle/$swift_triple"
+    archive="$bundle/$swift_triple/$lib"
+    if [[ "$rust_target" == *-windows-* ]]; then
+        # The DLL and its import library (named like the staticlib, which
+        # info.json points at). Two Rust staticlibs can't share an executable:
+        # both carry Rust's std (`duplicate symbol: rust_eh_personality`,
+        # `std::panicking::EMPTY_PANIC`), and xtool already links
+        # swift-rcodesign's. The DLL exports only `swift_idevice_*`. Callers
+        # ship swift_idevice.dll next to their executable.
+        cp "target/$rust_target/$output_profile/swift_idevice.dll.lib" "$archive"
+        cp "target/$rust_target/$output_profile/swift_idevice.dll" "$bundle/$swift_triple/"
+    else
+        cp "target/$rust_target/$output_profile/$lib" "$archive"
+    fi
+    if [[ "$profile" == release && "$rust_target" != *-windows-* ]]; then
+        if [[ "$rust_target" == *-apple-* ]]; then
+            xcrun strip -S -x "$archive"
+        else
+            strip -S -x "$archive"
+        fi
+    fi
+done
+
+mkdir -p "$bundle/include"
+cp include/swift_idevice.h include/module.modulemap "$bundle/include/"
+./scripts/update-info.sh "$bundle"
+echo "built $bundle"

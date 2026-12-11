@@ -13,10 +13,12 @@ build:
 	scripts/build.sh
 
 spike: build
-	swift run IdeviceSpike
+	swift run IdeviceSpike list
 
 lint: $(SWIFTLINT_BIN)
 	$(SWIFTLINT_BIN) $(SWIFTLINT_FLAGS)
+	cargo fmt --check
+	cargo clippy --locked --all-targets -- -D warnings
 
 $(SWIFTLINT_BIN):
 	@rm -rf .tmp/swiftlint

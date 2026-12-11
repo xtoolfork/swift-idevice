@@ -4,3 +4,4 @@
 out/
 third_party/idevice/
 *.log
+/target/
