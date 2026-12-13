@@ -7,10 +7,23 @@ import PackageDescription
 // Once every platform slice is published in a release, replace this with the
 // usual `.binaryTarget(name:url:checksum:)` pair, and keep the local path for
 // development.
+#if os(Windows)
+let ideviceBinary: Target = {
+    let env = Context.environment
+    if let url = env["XTOOL_IDEVICE_URL"], let checksum = env["XTOOL_IDEVICE_SHA256"] {
+        return .binaryTarget(name: "CIdeviceBinary", url: url, checksum: checksum)
+    }
+    return .binaryTarget(
+        name: "CIdeviceBinary",
+        path: "out/CIdeviceBinary.artifactbundle"
+    )
+}()
+#else
 let ideviceBinary: Target = .binaryTarget(
     name: "CIdeviceBinary",
     path: "out/CIdeviceBinary.artifactbundle"
 )
+#endif
 
 let swiftSettings: [SwiftSetting] = {
     var settings: [SwiftSetting] = []
