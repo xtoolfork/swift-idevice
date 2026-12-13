@@ -10,13 +10,17 @@ import PackageDescription
 #if os(Windows)
 let ideviceBinary: Target = {
     let env = Context.environment
-    if let url = env["XTOOL_IDEVICE_URL"], let checksum = env["XTOOL_IDEVICE_SHA256"] {
-        return .binaryTarget(name: "CIdeviceBinary", url: url, checksum: checksum)
+    if env["XTOOL_IDEVICE_LOCAL"] == "1" {
+        return .binaryTarget(
+            name: "CIdeviceBinary",
+            path: "out/CIdeviceBinary.artifactbundle"
+        )
     }
-    return .binaryTarget(
-        name: "CIdeviceBinary",
-        path: "out/CIdeviceBinary.artifactbundle"
-    )
+    let url = env["XTOOL_IDEVICE_URL"]
+        ?? "https://github.com/unkwnunkw0/xtool-windows/releases/download/windows-inputs-1/CIdeviceBinary-windows-x64.artifactbundle.zip"
+    let checksum = env["XTOOL_IDEVICE_SHA256"]
+        ?? "b3f79e8d44782f8480da5341a25584a6d97b2c4251aaa4e8bc47665ddd318a38"
+    return .binaryTarget(name: "CIdeviceBinary", url: url, checksum: checksum)
 }()
 #else
 let ideviceBinary: Target = .binaryTarget(
